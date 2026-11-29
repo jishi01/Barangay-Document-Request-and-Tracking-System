@@ -25,7 +25,7 @@
                     <div class="w-6 h-6 rounded-full bg-green-100 text-green-700 flex items-center justify-center shrink-0">
                         <i class="fa-solid fa-check"></i>
                     </div>
-                    <span>Real-time application status & reference tracking</span>
+                    <span>Real-time application status &amp; reference tracking</span>
                 </div>
             </div>
         </div>
@@ -51,7 +51,7 @@
                     </div>
                 </div>
 
-                <!-- Cascading Philippine Address Selector (Complete PSGC Data) -->
+                <!-- Cascading Philippine Address Selector (Complete PSGC Data + Multi-Barangay Routing) -->
                 <div class="bg-gray-50 p-3 rounded-lg border border-gray-200 space-y-2.5">
                     <div class="flex items-center justify-between">
                         <p class="text-[10px] font-bold tracking-wider text-gray-500 uppercase">Residential Address (Philippines)</p>
@@ -91,8 +91,11 @@
                         </div>
                     </div>
 
-                    <!-- Hidden combined address sent to Flask backend -->
+                    <!-- Hidden fields sent to Flask backend -->
                     <input type="hidden" name="address" id="full-address" required>
+                    <input type="hidden" name="brgy_name" id="selected-brgy-name" required>
+                    <input type="hidden" name="city_name" id="selected-city-name" required>
+                    <input type="hidden" name="province_name" id="selected-province-name" required>
                 </div>
 
                 <div>
@@ -139,6 +142,9 @@
     const citySelect = document.getElementById('addr-city');
     const barangaySelect = document.getElementById('addr-barangay');
     const fullAddressInput = document.getElementById('full-address');
+    const selectedBrgyInput = document.getElementById('selected-brgy-name');
+    const selectedCityInput = document.getElementById('selected-city-name');
+    const selectedProvinceInput = document.getElementById('selected-province-name');
     const loadingBadge = document.getElementById('addr-loading');
 
     // Complete offline fallback for all 34 Batangas Cities & Municipalities
@@ -188,7 +194,6 @@
             if (!res.ok) throw new Error('PSGC API unreachable');
             const provinces = await res.json();
 
-            // Include Metro Manila (NCR) alongside all 82 provinces
             const list = [
                 { code: 'NCR', name: 'Metro Manila (NCR)', isNCR: true },
                 ...provinces.map(p => ({ code: p.code, name: p.name, isNCR: false }))
@@ -207,7 +212,6 @@
             });
             usingOfflineFallback = false;
         } catch (err) {
-            // Fallback to complete Batangas dataset if offline
             usingOfflineFallback = true;
             provinceSelect.innerHTML = '<option value="">Select Province</option><option value="Batangas" data-name="Batangas">Batangas</option>';
         } finally {
@@ -224,6 +228,9 @@
         barangaySelect.innerHTML = '<option value="">Select Barangay</option>';
         barangaySelect.disabled = true;
         fullAddressInput.value = '';
+        selectedBrgyInput.value = '';
+        selectedCityInput.value = '';
+        selectedProvinceInput.value = '';
 
         if (!code) {
             citySelect.innerHTML = '<option value="">Select City / Municipality</option>';
@@ -274,6 +281,9 @@
         barangaySelect.innerHTML = '<option value="">Loading Barangays...</option>';
         barangaySelect.disabled = true;
         fullAddressInput.value = '';
+        selectedBrgyInput.value = '';
+        selectedCityInput.value = '';
+        selectedProvinceInput.value = '';
 
         if (!cityCode) {
             barangaySelect.innerHTML = '<option value="">Select Barangay</option>';
@@ -328,12 +338,15 @@
 
         if (brgyName && cityName && provinceName && brgyOpt.value) {
             fullAddressInput.value = `Brgy. ${brgyName}, ${cityName}, ${provinceName}, ${country}`;
+            selectedBrgyInput.value = brgyName;
+            selectedCityInput.value = cityName;
+            selectedProvinceInput.value = provinceName;
         }
     }
 
     document.getElementById('registerForm').addEventListener('submit', function(e) {
         composeFullAddress();
-        if (!fullAddressInput.value) {
+        if (!fullAddressInput.value || !selectedBrgyInput.value || !selectedCityInput.value || !selectedProvinceInput.value) {
             e.preventDefault();
             alert('Please select your Province, City/Municipality, and Barangay.');
         }
@@ -354,7 +367,6 @@
         }
     }
 
-    // Initialize provinces on page load
-    initProvinces();
+    document.addEventListener('DOMContentLoaded', initProvinces);
 </script>
 {% endblock %}

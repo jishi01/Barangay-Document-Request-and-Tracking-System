@@ -1,5 +1,7 @@
 import os
+import re
 import sqlite3
+from collections import deque
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -7,20 +9,66 @@ app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'barangay_secret_key_prod')
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-DATABASE = os.path.join(BASE_DIR, 'barangay.db')
+DB_FOLDER = os.path.join(BASE_DIR, 'databases')
+os.makedirs(DB_FOLDER, exist_ok=True)
+
+DEFAULT_BARANGAYS = [
+    ("Alangilan", "Batangas City", "Batangas"),
+    ("Bagong Pook", "Lipa City", "Batangas"),
+    ("Bagong Pook", "Rosario", "Batangas"),
+    ("Mayuro", "Rosario", "Batangas"),
+]
 
 
-def get_db():
-    conn = sqlite3.connect(DATABASE)
+def slugify(text):
+    return re.sub(r'[^a-z0-9]+', '_', text.strip().lower()).strip('_')
+
+
+def compact_slug(text):
+    return re.sub(r'[^a-z0-9]+', '', text.strip().lower())
+
+
+def get_brgy_credentials(brgy_name, city_name):
+    b_compact = compact_slug(brgy_name)
+    c_compact = compact_slug(city_name)
+    db_key = f"{slugify(brgy_name)}_{slugify(city_name)}"
+    admin_id = f"{b_compact}{c_compact}"      # e.g., mayurorosario
+    default_pass = f"{b_compact}{c_compact}"  # e.g., mayurorosario
+    return db_key, admin_id, default_pass
+
+
+def get_db_path(db_key):
+    safe_key = slugify(db_key)
+    return os.path.join(DB_FOLDER, f"{safe_key}.db")
+
+
+def get_db(db_key):
+    conn = sqlite3.connect(get_db_path(db_key))
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db():
-    conn = get_db()
+def init_brgy_db(brgy_name, city_name, province_name="Batangas"):
+    db_key, admin_id, default_pass = get_brgy_credentials(brgy_name, city_name)
+    full_brgy_address = f"{brgy_name.strip().title()}, {city_name.strip().title()}, {province_name.strip().title()}"
+    conn = get_db(db_key)
     cursor = conn.cursor()
 
-    # Create residents table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS brgy_info (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            brgy_name TEXT NOT NULL,
+            city_name TEXT NOT NULL,
+            province_name TEXT NOT NULL DEFAULT 'Batangas',
+            admin_id TEXT NOT NULL
+        )
+    ''')
+
+    cursor.execute("PRAGMA table_info(brgy_info)")
+    cols = [c[1] for c in cursor.fetchall()]
+    if 'province_name' not in cols:
+        cursor.execute("ALTER TABLE brgy_info ADD COLUMN province_name TEXT NOT NULL DEFAULT 'Batangas'")
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS residents (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,7 +82,6 @@ def init_db():
         )
     ''')
 
-    # Create requests table
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS requests (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -48,56 +95,133 @@ def init_db():
         )
     ''')
 
-    # Auto-migration: Ensure username column exists
-    cursor.execute("PRAGMA table_info(requests)")
-    columns = [col[1] for col in cursor.fetchall()]
-    if 'username' not in columns:
-        if 'user_id' in columns:
-            cursor.execute("ALTER TABLE requests RENAME COLUMN user_id TO username")
-        else:
-            cursor.execute("ALTER TABLE requests ADD COLUMN username TEXT NOT NULL DEFAULT ''")
+    cursor.execute('''
+        INSERT OR IGNORE INTO brgy_info (id, brgy_name, city_name, province_name, admin_id)
+        VALUES (1, ?, ?, ?, ?)
+    ''', (brgy_name.strip().title(), city_name.strip().title(), province_name.strip().title(), admin_id))
 
-    # Safe insert for default admin account
-    hashed_pw = generate_password_hash('admin123')
+    cursor.execute(
+        "UPDATE brgy_info SET province_name = ? WHERE id = 1",
+        (province_name.strip().title(),)
+    )
+
+    hashed_pw = generate_password_hash(default_pass)
     cursor.execute('''
         INSERT OR IGNORE INTO residents (firstname, surname, address, contact, username, password, role)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    ''', ('System', 'Admin', 'Barangay Hall', '09000000000', 'admin', hashed_pw, 'admin'))
+        VALUES (?, ?, ?, ?, ?, ?, 'admin')
+    ''', (
+        brgy_name.strip().title(),
+        full_brgy_address,
+        full_brgy_address,
+        "09000000000",
+        admin_id,
+        hashed_pw
+    ))
+
+    cursor.execute(
+        "UPDATE residents SET surname = ?, address = ? WHERE role = 'admin'",
+        (full_brgy_address, full_brgy_address)
+    )
 
     conn.commit()
     conn.close()
+    return db_key, admin_id, default_pass
 
 
-# Initialize database immediately on startup (required for Gunicorn/Render)
-init_db()
+# Pre-seed default barangays on startup
+for b_name, c_name, p_name in DEFAULT_BARANGAYS:
+    init_brgy_db(b_name, c_name, p_name)
 
 
-# Data Structures Helpers
-def get_fifo_queues():
-    conn = get_db()
-    urgent = conn.execute(
-        "SELECT * FROM requests WHERE status = 'Pending' AND urgency = 'Urgent' ORDER BY id ASC"
-    ).fetchall()
-    standard = conn.execute(
-        "SELECT * FROM requests WHERE status = 'Pending' AND urgency != 'Urgent' ORDER BY id ASC"
-    ).fetchall()
+def list_registered_barangays():
+    barangays = []
+    if not os.path.exists(DB_FOLDER):
+        return barangays
+    for fname in sorted(os.listdir(DB_FOLDER)):
+        if fname.endswith('.db'):
+            db_key = fname[:-3]
+            try:
+                conn = get_db(db_key)
+                info = conn.execute("SELECT * FROM brgy_info WHERE id = 1").fetchone()
+                conn.close()
+                if info:
+                    info_d = dict(info)
+                    prov = info_d.get('province_name', 'Batangas')
+                    full_addr = f"{info_d['brgy_name']}, {info_d['city_name']}, {prov}"
+                    barangays.append({
+                        'db_key': db_key,
+                        'brgy_name': info_d['brgy_name'],
+                        'city_name': info_d['city_name'],
+                        'province_name': prov,
+                        'label': f"Brgy. {info_d['brgy_name']}, {info_d['city_name']}",
+                        'brgy_address': full_addr,
+                        'admin_id': info_d['admin_id']
+                    })
+            except sqlite3.Error:
+                continue
+    return barangays
+
+
+# --- Pure Python Data Structures & Algorithms ---
+
+def get_fifo_queues(db_key):
+    conn = get_db(db_key)
+    rows = conn.execute("SELECT * FROM requests").fetchall()
     conn.close()
-    return [dict(q) for q in urgent], [dict(q) for q in standard]
+
+    urgent_deque = deque()
+    standard_deque = deque()
+
+    for row in rows:
+        item = dict(row)
+        if item['status'] == 'Pending':
+            if item['urgency'] == 'Urgent':
+                urgent_deque.append(item)
+            else:
+                standard_deque.append(item)
+
+    return list(urgent_deque), list(standard_deque)
 
 
-def get_sorted_residents(order='ASC'):
-    conn = get_db()
-    direction = 'DESC' if order == 'DESC' else 'ASC'
-    residents = conn.execute(
-        f"SELECT * FROM residents WHERE role != 'admin' ORDER BY surname {direction}"
-    ).fetchall()
+def merge_sort_residents(arr, reverse=False):
+    if len(arr) <= 1:
+        return arr
+    mid = len(arr) // 2
+    left = merge_sort_residents(arr[:mid], reverse)
+    right = merge_sort_residents(arr[mid:], reverse)
+    return _merge(left, right, reverse)
+
+
+def _merge(left, right, reverse):
+    result = []
+    i = j = 0
+    while i < len(left) and j < len(right):
+        l_key = (left[i]['surname'].lower(), left[i]['firstname'].lower())
+        r_key = (right[j]['surname'].lower(), right[j]['firstname'].lower())
+        condition = (l_key >= r_key) if reverse else (l_key <= r_key)
+        if condition:
+            result.append(left[i])
+            i += 1
+        else:
+            result.append(right[j])
+            j += 1
+    result.extend(left[i:])
+    result.extend(right[j:])
+    return result
+
+
+def get_sorted_residents(db_key, order='ASC'):
+    conn = get_db(db_key)
+    rows = conn.execute("SELECT * FROM residents").fetchall()
     conn.close()
-    return [dict(r) for r in residents]
+
+    non_admins = [dict(r) for r in rows if r['role'] != 'admin']
+    return merge_sort_residents(non_admins, reverse=(order == 'DESC'))
 
 
-def get_linked_list_nodes():
-    conn = get_db()
-    requests_list = conn.execute("SELECT * FROM requests ORDER BY id ASC").fetchall()
+def get_linked_list_nodes(db_key):
+    conn = get_db(db_key)
+    requests_list = conn.execute("SELECT * FROM requests").fetchall()
     conn.close()
 
     nodes = []
@@ -113,6 +237,8 @@ def get_linked_list_nodes():
     return nodes
 
 
+# --- Routes ---
+
 @app.route('/')
 def index():
     if 'user' in session:
@@ -125,29 +251,47 @@ def index():
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
-        username = request.form.get('username', '').strip()
+        username = request.form.get('username', '').strip().lower()
         password = request.form.get('password', '').strip()
 
-        conn = get_db()
-        user = conn.execute('SELECT * FROM residents WHERE username = ?', (username,)).fetchone()
-        conn.close()
+        barangays = list_registered_barangays()
+        matched_user = None
+        matched_db_key = None
+        matched_brgy_label = None
+        matched_brgy_address = None
 
-        if user and check_password_hash(user['password'], password):
-            user_dict = dict(user)
-            fname = user_dict.get('firstname') or user_dict.get('first_name') or ''
+        for b in barangays:
+            db_key = b['db_key']
+            conn = get_db(db_key)
+            user = conn.execute(
+                "SELECT * FROM residents WHERE LOWER(username) = ?", (username,)
+            ).fetchone()
+            conn.close()
+
+            if user and check_password_hash(user['password'], password):
+                matched_user = dict(user)
+                matched_db_key = db_key
+                matched_brgy_label = b['label']
+                matched_brgy_address = b['brgy_address']
+                break
+
+        if matched_user:
             session['user'] = {
-                'id': user_dict['id'],
-                'username': user_dict['username'],
-                'firstname': fname,
-                'surname': user_dict.get('surname', ''),
-                'role': user_dict['role']
+                'id': matched_user['id'],
+                'username': matched_user['username'],
+                'firstname': matched_user.get('firstname', ''),
+                'surname': matched_user.get('surname', ''),
+                'role': matched_user['role'],
+                'db_key': matched_db_key,
+                'brgy_label': matched_brgy_label,
+                'brgy_address': matched_brgy_address
             }
-            flash('Logged in successfully!', 'success')
-            if user_dict['role'] == 'admin':
+            flash(f"Signed in to {matched_brgy_address}!", 'success')
+            if matched_user['role'] == 'admin':
                 return redirect(url_for('admin_portal'))
             return redirect(url_for('resident_portal'))
         else:
-            flash('Invalid username or password', 'error')
+            flash('Invalid username/email or password.', 'error')
 
     return render_template('login.html')
 
@@ -158,27 +302,46 @@ def register():
         firstname = request.form.get('firstname', '').strip()
         surname = request.form.get('surname', '').strip()
         address = request.form.get('address', '').strip()
+        brgy_name = request.form.get('brgy_name', '').strip()
+        city_name = request.form.get('city_name', '').strip()
+        province_name = request.form.get('province_name', 'Batangas').strip()
         contact = request.form.get('contact', '').strip()
-        username = request.form.get('username', '').strip()
+        username = request.form.get('username', '').strip().lower()
         password = request.form.get('password', '').strip()
+
+        if not brgy_name or not city_name or not address:
+            flash('Please select your Province, City/Municipality, and Barangay.', 'error')
+            return render_template('register.html')
 
         if not username or not password:
             flash('Please fill in all required fields.', 'error')
             return render_template('register.html')
 
-        if username.lower() == 'admin':
-            flash('Username "admin" is reserved.', 'error')
+        for b in list_registered_barangays():
+            check_conn = get_db(b['db_key'])
+            exists = check_conn.execute(
+                "SELECT id FROM residents WHERE LOWER(username) = ?", (username,)
+            ).fetchone()
+            check_conn.close()
+            if exists:
+                flash('That username is already taken. Please choose another one.', 'error')
+                return render_template('register.html')
+
+        db_key, admin_id, _ = init_brgy_db(brgy_name, city_name, province_name)
+
+        if username == admin_id:
+            flash('That username is reserved for the Barangay Admin.', 'error')
             return render_template('register.html')
 
         hashed_pw = generate_password_hash(password)
-        conn = get_db()
+        conn = get_db(db_key)
         try:
             conn.execute('''
                 INSERT INTO residents (firstname, surname, address, contact, username, password, role)
                 VALUES (?, ?, ?, ?, ?, ?, 'resident')
             ''', (firstname, surname, address, contact, username, hashed_pw))
             conn.commit()
-            flash('Account created successfully! Please sign in.', 'success')
+            flash(f'Account automatically saved to {brgy_name}, {city_name}, {province_name}! Please sign in.', 'success')
             return redirect(url_for('login'))
         except sqlite3.IntegrityError:
             flash('Username already exists.', 'error')
@@ -195,9 +358,9 @@ def resident_portal():
         return redirect(url_for('login'))
 
     user = session['user']
-    conn = get_db()
+    db_key = user['db_key']
+    conn = get_db(db_key)
 
-    # Verify user still exists in DB (handles fresh DB resets cleanly)
     db_user = conn.execute('SELECT id FROM residents WHERE username = ?', (user['username'],)).fetchone()
     if not db_user:
         conn.close()
@@ -221,7 +384,7 @@ def resident_portal():
         conn.commit()
         conn.close()
 
-        flash(f'Request submitted! Reference ID: {ref_id}', 'success')
+        flash(f'Request submitted to {user["brgy_address"]}! Reference ID: {ref_id}', 'success')
         return redirect(url_for('resident_portal'))
 
     my_requests_rows = conn.execute(
@@ -230,7 +393,7 @@ def resident_portal():
     ).fetchall()
     conn.close()
 
-    urgent_queue, standard_queue = get_fifo_queues()
+    urgent_queue, standard_queue = get_fifo_queues(db_key)
     requests_with_pos = []
 
     for req in my_requests_rows:
@@ -255,10 +418,11 @@ def admin_portal():
         flash('Admin access required.', 'error')
         return redirect(url_for('login'))
 
+    db_key = session['user']['db_key']
     order = request.args.get('sort', 'ASC')
-    urgent_queue, standard_queue = get_fifo_queues()
-    linked_nodes = get_linked_list_nodes()
-    sorted_residents = get_sorted_residents(order)
+    urgent_queue, standard_queue = get_fifo_queues(db_key)
+    linked_nodes = get_linked_list_nodes(db_key)
+    sorted_residents = get_sorted_residents(db_key, order)
     undo_stack = session.get('undo_stack', [])
 
     return render_template('admin.html',
@@ -276,12 +440,13 @@ def dequeue_request(queue_type):
     if 'user' not in session or session['user'].get('role') != 'admin':
         return redirect(url_for('login'))
 
-    urgent_queue, standard_queue = get_fifo_queues()
+    db_key = session['user']['db_key']
+    urgent_queue, standard_queue = get_fifo_queues(db_key)
     target_queue = urgent_queue if queue_type == 'urgent' else standard_queue
 
     if target_queue:
         next_req = target_queue[0]
-        conn = get_db()
+        conn = get_db(db_key)
         conn.execute("UPDATE requests SET status = 'Completed' WHERE id = ?", (next_req['id'],))
         conn.commit()
         conn.close()
@@ -306,10 +471,11 @@ def undo_action():
     if 'user' not in session or session['user'].get('role') != 'admin':
         return redirect(url_for('login'))
 
+    db_key = session['user']['db_key']
     undo_stack = session.get('undo_stack', [])
     if undo_stack:
         last_action = undo_stack.pop()
-        conn = get_db()
+        conn = get_db(db_key)
         conn.execute(
             "UPDATE requests SET status = ? WHERE id = ?",
             (last_action['previous_status'], last_action['req_id'])
@@ -330,7 +496,8 @@ def remove_node(req_id):
     if 'user' not in session or session['user'].get('role') != 'admin':
         return redirect(url_for('login'))
 
-    conn = get_db()
+    db_key = session['user']['db_key']
+    conn = get_db(db_key)
     req = conn.execute("SELECT * FROM requests WHERE id = ?", (req_id,)).fetchone()
     if req:
         conn.execute("UPDATE requests SET status = 'Cancelled' WHERE id = ?", (req_id,))
@@ -352,14 +519,28 @@ def remove_node(req_id):
 
 @app.route('/track', methods=['GET', 'POST'])
 def track():
+    barangays = list_registered_barangays()
+    selected_brgy = (
+        session['user']['db_key'] if 'user' in session
+        else (barangays[0]['db_key'] if barangays else '')
+    )
     result_node = None
     searched_ref = None
-    if request.method == 'POST':
-        searched_ref = request.form.get('ref_id', '').strip().upper()
-        nodes = get_linked_list_nodes()
-        result_node = next((n for n in nodes if n['ref_id'].upper() == searched_ref), None)
 
-    return render_template('track.html', result=result_node, searched_ref=searched_ref)
+    if request.method == 'POST':
+        selected_brgy = request.form.get('db_key', selected_brgy).strip()
+        searched_ref = request.form.get('ref_id', '').strip().upper()
+        if selected_brgy and os.path.exists(get_db_path(selected_brgy)):
+            nodes = get_linked_list_nodes(selected_brgy)
+            result_node = next((n for n in nodes if n['ref_id'].upper() == searched_ref), None)
+
+    return render_template(
+        'track.html',
+        barangays=barangays,
+        selected_brgy=selected_brgy,
+        result=result_node,
+        searched_ref=searched_ref
+    )
 
 
 @app.route('/residents')
@@ -367,8 +548,9 @@ def residents_list():
     if 'user' not in session or session['user'].get('role') != 'admin':
         return redirect(url_for('login'))
 
+    db_key = session['user']['db_key']
     order = request.args.get('sort', 'ASC')
-    residents = get_sorted_residents(order)
+    residents = get_sorted_residents(db_key, order)
     return render_template('residents.html', user=session['user'], residents=residents, sort_order=order)
 
 
