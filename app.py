@@ -209,6 +209,45 @@ def _merge(left, right, reverse):
     result.extend(right[j:])
     return result
 
+def binary_search_residents(sorted_residents, target_surname):
+    """
+    O(log n) Binary Search on a Merge-Sorted list of resident dicts (sorted by surname).
+    Returns all matching resident records with the exact surname, or an empty list.
+    """
+    target = target_surname.strip().lower()
+    low = 0
+    high = len(sorted_residents) - 1
+    found_index = -1
+
+    while low <= high:
+        mid = (low + high) // 2
+        mid_surname = (sorted_residents[mid].get('surname') or '').strip().lower()
+
+        if mid_surname == target:
+            found_index = mid
+            break
+        elif mid_surname < target:
+            low = mid + 1
+        else:
+            high = mid - 1
+
+    if found_index == -1:
+        return []
+
+    # Collect adjacent duplicates sharing the same surname
+    matches = [sorted_residents[found_index]]
+
+    left = found_index - 1
+    while left >= 0 and (sorted_residents[left].get('surname') or '').strip().lower() == target:
+        matches.insert(0, sorted_residents[left])
+        left -= 1
+
+    right = found_index + 1
+    while right < len(sorted_residents) and (sorted_residents[right].get('surname') or '').strip().lower() == target:
+        matches.append(sorted_residents[right])
+        right += 1
+
+    return matches
 
 def get_sorted_residents(db_key, order='ASC'):
     conn = get_db(db_key)
@@ -545,14 +584,56 @@ def track():
 
 @app.route('/residents')
 def residents_list():
-    if 'user' not in session or session['user'].get('role') != 'admin':
+    user = session.get('user')
+    if not user or user.get('role') != 'admin':
+        flash('Admin access required.', 'error')
         return redirect(url_for('login'))
 
-    db_key = session['user']['db_key']
-    order = request.args.get('sort', 'ASC')
-    residents = get_sorted_residents(db_key, order)
-    return render_template('residents.html', user=session['user'], residents=residents, sort_order=order)
+    db_path = get_active_db_path()
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
 
+    cursor.execute("""
+        SELECT id, username, firstname, surname, address, brgy_address, role, created_at
+        FROM users
+        WHERE role = 'resident'
+    """)
+    rows = cursor.fetchall()
+    conn.close()
+
+    residents = [dict(row) for row in rows]
+
+    # Step 1: Sort directory alphabetically by surname using O(n log n) Merge Sort
+    sorted_residents = merge_sort_residents(residents)
+
+    search_query = request.args.get('q', '').strip()
+    search_method = "Merge Sort — O(n log n)"
+
+    # Step 2: Search using Binary Search (exact surname) or Linear Search (partial match)
+    if search_query:
+        exact_matches = binary_search_residents(sorted_residents, search_query)
+        if exact_matches:
+            sorted_residents = exact_matches
+            search_method = "Binary Search — O(log n)"
+        else:
+            q_lower = search_query.lower()
+            sorted_residents = [
+                r for r in sorted_residents
+                if q_lower in (r.get('firstname') or '').lower()
+                or q_lower in (r.get('surname') or '').lower()
+                or q_lower in (r.get('username') or '').lower()
+                or q_lower in (r.get('address') or '').lower()
+            ]
+            search_method = "Linear Search — O(n)"
+
+    return render_template(
+        'residents.html',
+        residents=sorted_residents,
+        search_query=search_query,
+        search_method=search_method,
+        total_residents=len(sorted_residents)
+    )
 
 @app.route('/logout', methods=['GET', 'POST'])
 def logout():
