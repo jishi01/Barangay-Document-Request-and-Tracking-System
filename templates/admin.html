@@ -3,25 +3,22 @@
 {% block title %}Admin Dashboard - Barangay Document Services{% endblock %}
 
 {% block content %}
-<div class="space-y-8 max-w-7xl mx-auto">
-    <!-- Admin Header & Undo Bar -->
-    <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+<div class="max-w-7xl mx-auto space-y-6">
+    <!-- Top Header & Undo Action Stack -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-            <div class="flex items-center space-x-2">
-                <span class="bg-gray-900 text-white text-[10px] font-bold px-2.5 py-0.5 rounded uppercase tracking-wider">Admin Control Panel</span>
-                <span class="text-xs text-gray-400">| Barangay Records & Operations</span>
-            </div>
-            <h2 class="text-2xl font-bold text-gray-900 mt-1">Document Request & Resident Management</h2>
+            <h1 class="text-xl sm:text-2xl font-extrabold text-gray-900">Document Request & Resident Management</h1>
+            <p class="text-xs text-gray-500 mt-0.5">Manage priority queues, track request logs, and search sorted resident records.</p>
         </div>
 
-        <!-- Undo Action Control -->
-        <div class="flex items-center space-x-3 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
-            <div class="text-right">
-                <p class="text-[10px] font-bold uppercase text-gray-500">Action History</p>
-                <p class="text-xs font-medium text-gray-700">{{ undo_stack | length }} Recent Change(s)</p>
-            </div>
+        <div class="flex items-center gap-2 self-start sm:self-auto">
+            <span class="px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs font-semibold text-gray-700">
+                {{ undo_count or 0 }} Recent Change(s)
+            </span>
             <form action="{{ url_for('undo_action') }}" method="POST">
-                <button type="submit" {% if not undo_stack %}disabled{% endif %} class="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded shadow transition-all flex items-center space-x-1">
+                <button type="submit" {{ 'disabled' if not undo_count else '' }}
+                        class="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5
+                        {{ 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm' if undo_count else 'bg-amber-100 text-amber-400 cursor-not-allowed' }}">
                     <i class="fa-solid fa-rotate-left"></i>
                     <span>Undo Last Action</span>
                 </button>
@@ -29,203 +26,279 @@
         </div>
     </div>
 
-    <!-- SECTION 1: PRIORITY & STANDARD PROCESSING QUEUES -->
+    <!-- Section 1: Dual FIFO Processing Queues -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <!-- 1A: URGENT / PRIORITY QUEUE -->
-        <div class="bg-white rounded-xl shadow-sm border border-amber-200 p-6">
-            <div class="flex flex-col sm:flex-row justify-between sm:items-center mb-4 pb-3 border-b border-gray-100 gap-2">
-                <div>
-                    <div class="flex items-center space-x-2">
-                        <h3 class="text-base font-bold text-gray-900">1A. Priority Queue (Urgent)</h3>
-                        <span class="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded">{{ urgent_queue | length }} Pending</span>
-                    </div>
-                    <p class="text-xs text-gray-500">Same-day / 24-hour expedited requests.</p>
-                </div>
-
-                <form action="{{ url_for('dequeue_request', queue_type='urgent') }}" method="POST">
-                    <button type="submit" {% if not urgent_queue %}disabled{% endif %} class="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs rounded-md shadow transition-all flex items-center space-x-1.5">
-                        <i class="fa-solid fa-bolt"></i>
-                        <span>Complete Next Urgent</span>
-                    </button>
-                </form>
-            </div>
-
+        <!-- 1A. Priority Queue (Urgent) -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 sm:p-6 flex flex-col justify-between">
             <div>
-                <div class="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-2 flex justify-between">
-                    <span>Next in Line</span>
-                    <span>Latest Submissions</span>
-                </div>
-                <div class="flex items-center gap-3 overflow-x-auto p-3 bg-amber-50/50 rounded-lg border border-amber-100 min-h-[90px]">
-                    {% for req in urgent_queue %}
-                    <div class="shrink-0 p-3 bg-white border border-amber-300 rounded-lg shadow-sm text-center min-w-[135px]">
-                        <span class="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded">#{{ loop.index }}</span>
-                        <p class="text-xs font-mono font-bold text-gray-900 mt-1">{{ req.ref_id }}</p>
-                        <p class="text-[11px] text-gray-600 truncate">{{ req.doc_type }}</p>
-                        <p class="text-[10px] text-gray-400">@{{ req.username }}</p>
+                <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h2 class="text-base font-bold text-gray-900">1A. Priority Queue (Urgent)</h2>
+                            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                {{ urgent_queue|length }} Pending
+                            </span>
+                        </div>
+                        <p class="text-xs text-gray-500 mt-0.5">Same-day / 24-hour expedited requests.</p>
                     </div>
-                    {% if not loop.last %}
-                    <div class="text-amber-400 font-bold">➔</div>
-                    {% endif %}
-                    {% else %}
-                    <div class="w-full text-center text-xs text-gray-400 py-4">No pending urgent requests.</div>
-                    {% endfor %}
+
+                    <form action="{{ url_for('dequeue_request', queue_type='urgent') }}" method="POST">
+                        <button type="submit" {{ 'disabled' if not urgent_queue else '' }}
+                                class="px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5
+                                {{ 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm' if urgent_queue else 'bg-amber-200 text-white cursor-not-allowed' }}">
+                            <i class="fa-solid fa-bolt"></i>
+                            <span>Complete Next Urgent</span>
+                        </button>
+                    </form>
                 </div>
+
+                <div class="flex items-center justify-between text-[10px] font-bold tracking-wider text-gray-400 uppercase mb-2">
+                    <span>NEXT IN LINE</span>
+                    <span>LATEST SUBMISSIONS</span>
+                </div>
+
+                {% if urgent_queue %}
+                    <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+                        {% for req in urgent_queue %}
+                            <div class="p-3 rounded-lg border {{ 'bg-amber-50/70 border-amber-300' if loop.first else 'bg-gray-50 border-gray-200' }} flex items-center justify-between gap-3">
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-2">
+                                        <span class="text-xs font-extrabold text-gray-900">{{ req.ref_id }}</span>
+                                        {% if loop.first %}
+                                            <span class="px-1.5 py-0.5 text-[10px] font-bold bg-amber-500 text-white rounded">HEAD</span>
+                                        {% endif %}
+                                    </div>
+                                    <p class="text-xs text-gray-700 font-medium truncate">{{ req.username }} — {{ req.doc_type }}</p>
+                                </div>
+                                <span class="text-[11px] text-gray-500 shrink-0">#{{ loop.index }}</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="rounded-lg border border-dashed border-amber-200 bg-amber-50/30 py-8 text-center">
+                        <p class="text-xs text-gray-400">No pending urgent requests.</p>
+                    </div>
+                {% endif %}
             </div>
         </div>
 
-        <!-- 1B: STANDARD PROCESSING QUEUE -->
-        <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-            <div class="flex flex-col sm:flex-row justify-between sm:items-center mb-4 pb-3 border-b border-gray-100 gap-2">
-                <div>
-                    <div class="flex items-center space-x-2">
-                        <h3 class="text-base font-bold text-gray-900">1B. Standard Processing Queue</h3>
-                        <span class="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded">{{ standard_queue | length }} Pending</span>
-                    </div>
-                    <p class="text-xs text-gray-500">Regular 2–3 business days applications.</p>
-                </div>
-
-                <form action="{{ url_for('dequeue_request', queue_type='standard') }}" method="POST">
-                    <button type="submit" {% if not standard_queue %}disabled{% endif %} class="px-4 py-2 bg-green-700 hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs rounded-md shadow transition-all flex items-center space-x-1.5">
-                        <i class="fa-solid fa-circle-check"></i>
-                        <span>Complete Next Standard</span>
-                    </button>
-                </form>
-            </div>
-
+        <!-- 1B. Standard Processing Queue -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 sm:p-6 flex flex-col justify-between">
             <div>
-                <div class="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-2 flex justify-between">
-                    <span>Next in Line</span>
-                    <span>Latest Submissions</span>
-                </div>
-                <div class="flex items-center gap-3 overflow-x-auto p-3 bg-gray-50 rounded-lg border border-gray-200 min-h-[90px]">
-                    {% for req in standard_queue %}
-                    <div class="shrink-0 p-3 bg-white border border-blue-200 rounded-lg shadow-sm text-center min-w-[135px]">
-                        <span class="text-[10px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded">#{{ loop.index }}</span>
-                        <p class="text-xs font-mono font-bold text-gray-900 mt-1">{{ req.ref_id }}</p>
-                        <p class="text-[11px] text-gray-600 truncate">{{ req.doc_type }}</p>
-                        <p class="text-[10px] text-gray-400">@{{ req.username }}</p>
+                <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h2 class="text-base font-bold text-gray-900">1B. Standard Processing Queue</h2>
+                            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                {{ standard_queue|length }} Pending
+                            </span>
+                        </div>
+                        <p class="text-xs text-gray-500 mt-0.5">Regular 2–3 business days applications.</p>
                     </div>
-                    {% if not loop.last %}
-                    <div class="text-gray-400 font-bold">➔</div>
-                    {% endif %}
-                    {% else %}
-                    <div class="w-full text-center text-xs text-gray-400 py-4">No pending standard requests.</div>
-                    {% endfor %}
+
+                    <form action="{{ url_for('dequeue_request', queue_type='standard') }}" method="POST">
+                        <button type="submit" {{ 'disabled' if not standard_queue else '' }}
+                                class="px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5
+                                {{ 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm' if standard_queue else 'bg-emerald-200 text-white cursor-not-allowed' }}">
+                            <i class="fa-solid fa-circle-check"></i>
+                            <span>Complete Next Standard</span>
+                        </button>
+                    </form>
                 </div>
+
+                <div class="flex items-center justify-between text-[10px] font-bold tracking-wider text-gray-400 uppercase mb-2">
+                    <span>NEXT IN LINE</span>
+                    <span>LATEST SUBMISSIONS</span>
+                </div>
+
+                {% if standard_queue %}
+                    <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+                        {% for req in standard_queue %}
+                            <div class="p-3 rounded-lg border {{ 'bg-emerald-50/70 border-emerald-300' if loop.first else 'bg-gray-50 border-gray-200' }} flex items-center justify-between gap-3">
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-2">
+                                        <span class="text-xs font-extrabold text-gray-900">{{ req.ref_id }}</span>
+                                        {% if loop.first %}
+                                            <span class="px-1.5 py-0.5 text-[10px] font-bold bg-emerald-600 text-white rounded">HEAD</span>
+                                        {% endif %}
+                                    </div>
+                                    <p class="text-xs text-gray-700 font-medium truncate">{{ req.username }} — {{ req.doc_type }}</p>
+                                </div>
+                                <span class="text-[11px] text-gray-500 shrink-0">#{{ loop.index }}</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="rounded-lg border border-dashed border-gray-200 bg-gray-50/50 py-8 text-center">
+                        <p class="text-xs text-gray-400">No pending standard requests.</p>
+                    </div>
+                {% endif %}
             </div>
         </div>
     </div>
 
-    <!-- SECTION 2: ALL DOCUMENT REQUEST RECORDS -->
-    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-        <div class="flex flex-col md:flex-row justify-between md:items-center mb-4 pb-3 border-b border-gray-100 gap-2">
+    <!-- Section 2: Document Request Log (Doubly Linked List) -->
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 sm:p-6">
+        <div class="flex items-center justify-between mb-4">
             <div>
-                <div class="flex items-center space-x-2">
-                    <h3 class="text-lg font-bold text-gray-900">2. Document Request Log</h3>
-                    <span class="bg-gray-100 text-gray-700 text-[10px] font-bold px-2 py-0.5 rounded">{{ nodes | length }} Total</span>
+                <div class="flex items-center gap-2">
+                    <h2 class="text-base font-bold text-gray-900">2. Document Request Log</h2>
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-700">
+                        {{ all_requests|length }} Total
+                    </span>
                 </div>
-                <p class="text-xs text-gray-500">Review all submitted applications or cancel pending requests.</p>
+                <p class="text-xs text-gray-500 mt-0.5">Review all submitted applications or cancel pending requests.</p>
             </div>
         </div>
 
         <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-                <thead class="bg-gray-50 text-gray-600 font-semibold uppercase text-[10px] tracking-wider border-b border-gray-200">
-                    <tr>
-                        <th class="p-3">Ref ID</th>
-                        <th class="p-3">Applicant</th>
-                        <th class="p-3">Document Type</th>
-                        <th class="p-3">Purpose</th>
-                        <th class="p-3">Urgency</th>
-                        <th class="p-3">Status</th>
-                        <th class="p-3 text-right">Action</th>
+            <table class="w-full text-left border-collapse">
+                <thead>
+                    <tr class="border-b border-gray-200 text-[10px] font-bold tracking-wider text-gray-400 uppercase">
+                        <th class="py-3 px-3">REF ID</th>
+                        <th class="py-3 px-3">APPLICANT</th>
+                        <th class="py-3 px-3">DOCUMENT TYPE</th>
+                        <th class="py-3 px-3">PURPOSE</th>
+                        <th class="py-3 px-3">URGENCY</th>
+                        <th class="py-3 px-3">STATUS</th>
+                        <th class="py-3 px-3 text-right">ACTION</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-100">
-                    {% for node in nodes %}
-                    <tr class="hover:bg-gray-50">
-                        <td class="p-3 font-mono font-bold text-blue-600">{{ node.ref_id }}</td>
-                        <td class="p-3 font-medium text-gray-800">@{{ node.username }}</td>
-                        <td class="p-3 font-medium text-gray-900">{{ node.doc_type }}</td>
-                        <td class="p-3 text-gray-600">{{ node.purpose }}</td>
-                        <td class="p-3">
-                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded {{ 'bg-red-50 text-red-700' if node.urgency == 'Urgent' else 'bg-gray-100 text-gray-600' }}">
-                                {{ node.urgency }}
-                            </span>
-                        </td>
-                        <td class="p-3">
-                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full {{ 'bg-amber-100 text-amber-800' if node.status == 'Pending' else ('bg-green-100 text-green-800' if node.status == 'Completed' else 'bg-red-100 text-red-800') }}">
-                                {{ node.status }}
-                            </span>
-                        </td>
-                        <td class="p-3 text-right">
-                            {% if node.status == 'Pending' %}
-                            <form action="{{ url_for('remove_node', req_id=node.id) }}" method="POST" class="inline">
-                                <button type="submit" class="px-3 py-1 bg-red-600 hover:bg-red-700 text-white text-[11px] rounded font-medium transition-all">
-                                    Cancel Request
-                                </button>
-                            </form>
-                            {% else %}
-                            <span class="text-gray-400 text-[11px]">—</span>
-                            {% endif %}
-                        </td>
-                    </tr>
+                <tbody class="divide-y divide-gray-100 text-xs">
+                    {% if all_requests %}
+                        {% for req in all_requests %}
+                            <tr class="hover:bg-gray-50/80">
+                                <td class="py-3 px-3 font-bold text-gray-900 whitespace-nowrap">{{ req.ref_id }}</td>
+                                <td class="py-3 px-3 text-gray-700">{{ req.username }}</td>
+                                <td class="py-3 px-3 text-gray-700">{{ req.doc_type }}</td>
+                                <td class="py-3 px-3 text-gray-500 max-w-xs truncate">{{ req.purpose }}</td>
+                                <td class="py-3 px-3 whitespace-nowrap">
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold
+                                        {{ 'bg-amber-50 text-amber-700 border border-amber-200' if req.urgency == 'Urgent' else 'bg-blue-50 text-blue-700 border border-blue-200' }}">
+                                        {{ req.urgency }}
+                                    </span>
+                                </td>
+                                <td class="py-3 px-3 whitespace-nowrap">
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold
+                                        {{ 'bg-emerald-50 text-emerald-700 border border-emerald-200' if req.status == 'Completed' else
+                                           ('bg-red-50 text-red-700 border border-red-200' if req.status == 'Cancelled' else 'bg-amber-50 text-amber-700 border border-amber-200') }}">
+                                        {{ req.status }}
+                                    </span>
+                                </td>
+                                <td class="py-3 px-3 text-right whitespace-nowrap">
+                                    {% if req.status == 'Pending' %}
+                                        <form action="{{ url_for('remove_node', req_id=req.id) }}" method="POST" class="inline">
+                                            <button type="submit"
+                                                    class="px-2.5 py-1 rounded text-[11px] font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200">
+                                                Cancel
+                                            </button>
+                                        </form>
+                                    {% else %}
+                                        <span class="text-gray-400 text-[11px]">—</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
                     {% else %}
-                    <tr>
-                        <td colspan="7" class="p-4 text-center text-gray-400">No document requests found.</td>
-                    </tr>
-                    {% endfor %}
+                        <tr>
+                            <td colspan="7" class="py-8 text-center text-xs text-gray-400">
+                                No document requests found.
+                            </td>
+                        </tr>
+                    {% endif %}
                 </tbody>
             </table>
         </div>
     </div>
 
-    <!-- SECTION 3: RESIDENT DIRECTORY -->
-    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-        <div class="flex flex-col md:flex-row justify-between md:items-center mb-4 pb-3 border-b border-gray-100 gap-2">
+    <!-- Section 3: Registered Residents Directory -->
+    <div id="residents-directory" class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 sm:p-6">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-4">
             <div>
-                <div class="flex items-center space-x-2">
-                    <h3 class="text-lg font-bold text-gray-900">3. Registered Residents Directory</h3>
-                    <span class="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded">{{ residents | length }} Residents</span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="text-base font-bold text-gray-900">3. Registered Residents Directory</h2>
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        {{ residents|length }} Resident{{ '' if residents|length == 1 else 's' }}
+                    </span>
+                    {% if search_method %}
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {{ search_method.split(' — ')[0] }}
+                        </span>
+                    {% endif %}
                 </div>
-                <p class="text-xs text-gray-500">View and sort registered barangay residents alphabetically by surname.</p>
+                <p class="text-xs text-gray-500 mt-0.5">View and sort registered barangay residents alphabetically by surname.</p>
             </div>
 
-            <div class="flex items-center space-x-2">
-                <a href="{{ url_for('admin_portal', sort='ASC') }}" class="px-3 py-1.5 {{ 'bg-gray-900 text-white' if sort_order == 'ASC' else 'bg-gray-100 text-gray-700 hover:bg-gray-200' }} text-xs font-semibold rounded transition-all">
-                    Surname (A–Z)
-                </a>
-                <a href="{{ url_for('admin_portal', sort='DESC') }}" class="px-3 py-1.5 {{ 'bg-gray-900 text-white' if sort_order == 'DESC' else 'bg-gray-100 text-gray-700 hover:bg-gray-200' }} text-xs font-semibold rounded transition-all">
-                    Surname (Z–A)
-                </a>
+            <!-- Search Bar + Merge Sort Controls -->
+            <div class="flex flex-wrap items-center gap-2">
+                <form action="{{ url_for('admin_portal') }}#residents-directory" method="GET" class="flex items-center gap-1.5">
+                    <input type="hidden" name="sort" value="{{ sort_order or 'asc' }}">
+                    <div class="relative">
+                        <input type="text" name="q" value="{{ search_query or '' }}"
+                               placeholder="Search surname, name..."
+                               class="w-44 sm:w-56 pl-8 pr-3 py-1.5 text-xs rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-gray-900">
+                        <i class="fa-solid fa-magnifying-glass text-gray-400 text-[11px] absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+                    </div>
+                    <button type="submit"
+                            class="px-3 py-1.5 text-xs font-semibold bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition-colors">
+                        Search
+                    </button>
+                    {% if search_query %}
+                        <a href="{{ url_for('admin_portal', sort=sort_order or 'asc') }}#residents-directory"
+                           class="px-2.5 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200">
+                            Clear
+                        </a>
+                    {% endif %}
+                </form>
+
+                <div class="flex items-center gap-1.5">
+                    <a href="{{ url_for('admin_portal', sort='asc', q=search_query or '') }}#residents-directory"
+                       class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors
+                       {{ 'bg-gray-900 text-white border-gray-900' if (sort_order or 'asc') == 'asc' else 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50' }}">
+                        Surname (A–Z)
+                    </a>
+                    <a href="{{ url_for('admin_portal', sort='desc', q=search_query or '') }}#residents-directory"
+                       class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors
+                       {{ 'bg-gray-900 text-white border-gray-900' if sort_order == 'desc' else 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50' }}">
+                        Surname (Z–A)
+                    </a>
+                </div>
             </div>
         </div>
 
         <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-                <thead class="bg-gray-50 text-gray-600 font-semibold uppercase text-[10px] tracking-wider border-b border-gray-200">
-                    <tr>
-                        <th class="p-3">Surname</th>
-                        <th class="p-3">First Name</th>
-                        <th class="p-3">Username</th>
-                        <th class="p-3">Address</th>
-                        <th class="p-3">Contact</th>
+            <table class="w-full text-left border-collapse">
+                <thead>
+                    <tr class="border-b border-gray-200 text-[10px] font-bold tracking-wider text-gray-400 uppercase">
+                        <th class="py-3 px-3">SURNAME</th>
+                        <th class="py-3 px-3">FIRST NAME</th>
+                        <th class="py-3 px-3">USERNAME</th>
+                        <th class="py-3 px-3">ADDRESS</th>
+                        <th class="py-3 px-3">CONTACT</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-100">
-                    {% for res in residents %}
-                    <tr class="hover:bg-gray-50">
-                        <td class="p-3 font-bold text-gray-900">{{ res.surname }}</td>
-                        <td class="p-3 font-medium text-gray-800">{{ res.firstname }}</td>
-                        <td class="p-3 font-mono text-gray-500">@{{ res.username }}</td>
-                        <td class="p-3 text-gray-600">{{ res.address }}</td>
-                        <td class="p-3 font-mono text-gray-600">{{ res.contact }}</td>
-                    </tr>
+                <tbody class="divide-y divide-gray-100 text-xs">
+                    {% if residents %}
+                        {% for res in residents %}
+                            <tr class="hover:bg-gray-50/80">
+                                <td class="py-3 px-3 font-bold text-gray-900">{{ res.surname }}</td>
+                                <td class="py-3 px-3 text-gray-700">{{ res.firstname }}</td>
+                                <td class="py-3 px-3 text-gray-600">{{ res.username }}</td>
+                                <td class="py-3 px-3 text-gray-600">{{ res.address }}</td>
+                                <td class="py-3 px-3 text-gray-500">{{ res.contact or '—' }}</td>
+                            </tr>
+                        {% endfor %}
                     {% else %}
-                    <tr>
-                        <td colspan="5" class="p-4 text-center text-gray-400">No resident records found.</td>
-                    </tr>
-                    {% endfor %}
+                        <tr>
+                            <td colspan="5" class="py-8 text-center text-xs text-gray-400">
+                                {% if search_query %}
+                                    No residents matched "{{ search_query }}".
+                                {% else %}
+                                    No registered residents found in this barangay.
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endif %}
                 </tbody>
             </table>
         </div>
